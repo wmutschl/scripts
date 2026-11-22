@@ -11,6 +11,9 @@ set -euo pipefail
 
 . /etc/dell-wyse/host.env
 repo=/mnt/backup/borg
+# AIO creates this file when its daily run starts (update, image pulls, backup)
+# and deletes it once the containers are running again.
+aio_running=/var/lib/docker/volumes/nextcloud_aio_mastercontainer/_data/data/daily_backup_running
 # The unit passes "storagebox"; no other target exists.
 case ${1:-storagebox} in
   storagebox) ;;
@@ -27,9 +30,10 @@ opts=(-a --partial-dir=.rsync-partial --exclude='/lock.*' --timeout=900
 mountpoint -q /mnt/backup || { echo "/mnt/backup is not mounted" >&2; exit 1; }
 [ -f "$repo/config" ] || { echo "No Borg repository in $repo" >&2; exit 1; }
 
-# Wait up to four hours for AIO's backup container and any Borg lock to go away.
+# Wait up to four hours for AIO's daily run, its backup container and any Borg lock to go away.
 busy() {
-  [ -n "$(docker ps -q --filter 'name=^nextcloud-aio-borgbackup$' --filter status=running)" ] ||
+  [ -e "$aio_running" ] ||
+    [ -n "$(docker ps -q --filter 'name=^nextcloud-aio-borgbackup$' --filter status=running)" ] ||
     [ -e "$repo/lock.exclusive" ] || [ -e "$repo/lock.roster" ]
 }
 wait_idle() {
@@ -37,7 +41,7 @@ wait_idle() {
     busy || return 0
     sleep 300
   done
-  echo "AIO's backup is still running after four hours; skipping tonight" >&2
+  echo "AIO's daily run or backup is still busy after four hours, or it left $aio_running behind; skipping tonight" >&2
   exit 1
 }
 # Every committed Borg transaction (backup, prune, compact) writes a new index.N.
@@ -54,9 +58,11 @@ copy_vanished_ok() {
 }
 
 wait_idle
+# Right after AIO's daily run, its newest backup is minutes old;
+# after a night without one, the previous backup is about 23 hours old or more.
 stale=
-if [ -z "$(find "$repo" -maxdepth 1 -name 'index.*' -mmin -1560)" ]; then
-  echo "The Borg repository has not changed in 26 hours: did AIO's daily backup run?" >&2
+if [ -z "$(find "$repo" -maxdepth 1 -name 'index.*' -mmin -1200)" ]; then
+  echo "The Borg repository has not changed in 20 hours: did AIO's daily backup run?" >&2
   stale=1
 fi
 
