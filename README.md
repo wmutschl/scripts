@@ -61,7 +61,7 @@ Run it before the pull, to see changes made on the host that the repository lack
 
 ```sh
 cd ~/scripts/Dell-Wyse-Thin-Client-5070
-find etc usr -type f | while read -r f; do diff -u "/$f" "$f"; done
+bash -c 'find etc usr -type f | while read -r f; do diff -u "/$f" "$f"; done'
 ```
 
 Carry such a change into the repository where you commit and push, and push it before you pull here; an edit made in the clone itself stops `git pull` as soon as the same file changes upstream.
@@ -69,7 +69,7 @@ Then pull and run the loop again; now it shows the changes from the repository t
 
 ```sh
 git pull
-find etc usr -type f | while read -r f; do diff -u "/$f" "$f"; done
+bash -c 'find etc usr -type f | while read -r f; do diff -u "/$f" "$f"; done'
 ```
 
 `git pull` lists the files it changed, including those at the folder's top level, which the loop skips.
