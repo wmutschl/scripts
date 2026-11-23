@@ -1,0 +1,12 @@
+# Dell Wyse 5070 (hostname dell-wyse): alert when HDD 1 or HDD 2 drops off the USB bus.
+# /etc/udev/rules.d/90-dell-wyse-hdd-removed.rules starts it with the label of the disk's partition as the instance:
+# wyse-btrbk-luks for HDD 1, wyse-borg for HDD 2.
+# A start while the same instance still runs merges into it,
+# so a disk that drops off several times within half a minute sends one alert.
+[Unit]
+Description=Report to healthchecks.io that the disk labeled %i disappeared
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/dell-wyse-hdd-removed %i
+TimeoutStartSec=5min

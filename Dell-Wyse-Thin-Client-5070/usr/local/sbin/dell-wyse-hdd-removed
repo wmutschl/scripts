@@ -1,0 +1,48 @@
+#!/bin/sh
+# Dell Wyse 5070 (hostname dell-wyse): alert when HDD 1 or HDD 2 drops off the USB bus.
+# dell-wyse-hdd-removed@.service runs this with the label of the disk's partition,
+# started by /etc/udev/rules.d/90-dell-wyse-hdd-removed.rules.
+# It waits half a minute, so that the alert can say whether the disk came back,
+# for example after a USB hub reset, and whether it is mounted again.
+# Then it sends a failure ping with that and the kernel's USB and BTRFS messages to the dell-wyse-hdd-removed check.
+# Nothing sends that check a success ping; set it back with: sudo dell-wyse-hc-ping hdd-removed
+set -u
+
+[ $# -eq 1 ] || { echo "Usage: $0 LABEL" >&2; exit 2; }
+label=$1
+case $label in
+  wyse-btrbk-luks)
+    disk='HDD 1'
+    hint='If wyse-btrbk is not mounted on /mnt/btrbk above, the next hourly snapshot run unlocks and mounts it.' ;;
+  wyse-borg)
+    disk='HDD 2'
+    hint="If it is not mounted on /mnt/backup above, mount it before AIO's daily backup: sudo systemctl start mnt-backup.mount" ;;
+  *)
+    disk='A disk'
+    hint= ;;
+esac
+
+gone=$(date '+%Y-%m-%d %H:%M:%S')
+sleep 30
+
+dev=/dev/disk/by-label/$label
+if [ -e "$dev" ]; then
+  status="$disk ($label) disappeared at $gone and is back:
+$(lsblk -n -o NAME,MOUNTPOINTS "$dev")
+$hint"
+else
+  status="$disk ($label) disappeared at $gone and was still missing 30 seconds later."
+fi
+
+kernel=$(journalctl -k -q --since=-2min --no-pager -o short-iso |
+  grep -E 'USB disconnect|Transaction aborted|forced readonly|I/O error' | head -n 12)
+
+msg="$status
+
+What to do: https://mutschler.dev/linux/wyse-ubuntu-nextcloud-aio/#114-a-disk-dropped-off-the-usb-bus"
+[ -n "$kernel" ] && msg="$msg
+
+Kernel messages:
+$kernel"
+printf '%s\n' "$msg"
+exec /usr/local/sbin/dell-wyse-hc-ping hdd-removed fail "$msg"

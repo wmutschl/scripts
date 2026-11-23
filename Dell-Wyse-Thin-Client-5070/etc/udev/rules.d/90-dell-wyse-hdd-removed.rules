@@ -1,0 +1,8 @@
+# Dell Wyse 5070 (hostname dell-wyse): alert when HDD 1 or HDD 2 drops off the USB bus,
+# for example after a USB hub reset or through a loose cable.
+# Matches the disks' partitions by the labels from section 7.2.1 of the guide:
+# the LUKS label wyse-btrbk-luks of HDD 1 and the BTRFS label wyse-borg of HDD 2.
+# The whole disks and HDD 1's unlocked mapping (label wyse-btrbk) don't match, so each drop starts one alert.
+# udev must not run long or networked programs, so the rule only starts dell-wyse-hdd-removed@LABEL.service,
+# which waits half a minute and then reports to healthchecks.io.
+ACTION=="remove", SUBSYSTEM=="block", ENV{DEVTYPE}=="partition", ENV{ID_FS_LABEL}=="wyse-btrbk-luks|wyse-borg", RUN+="/usr/bin/systemctl --no-block start dell-wyse-hdd-removed@$env{ID_FS_LABEL}.service"
