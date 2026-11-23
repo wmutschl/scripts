@@ -6,6 +6,7 @@
 #
 # Both are encrypted before they leave the Wyse:
 # Borg with AIO's Borg password, HA backups with the key from HA's emergency kit.
+# HA backups that HA did not encrypt stay at home: the job skips them, removes them from the Storage Box and fails.
 # The copy is a mirror only: never let AIO or Borg write to it; to restore from it, copy it back first (section 7.7).
 set -euo pipefail
 
@@ -87,9 +88,32 @@ for attempt in 1 2 3; do
   fi
 done
 
-# An empty share means a rebuilt Wyse or a broken HA upload; it must never empty the Storage Box's HA backups.
-[ -n "$(find /srv/ha-backups -mindepth 1 -maxdepth 1 -print -quit)" ] ||
-  { echo "/srv/ha-backups is empty; not mirroring it" >&2; exit 1; }
-copy_vanished_ok --delete /srv/ha-backups/ "${dest}ha-backups/"
+# Only encrypted HA backups leave the house.
+# HA writes backup.json into each backup; "protected": true there means that its archives are encrypted.
+ha_encrypted() {
+  tar -xOf "$1" --occurrence --wildcards --no-anchored backup.json 2>/dev/null |
+    python3 -c 'import json, sys; sys.exit(json.load(sys.stdin).get("protected") is not True)' 2>/dev/null
+}
+# The rsync filter names the encrypted backups; anything else in the share is not copied,
+# and --delete-excluded removes it from the Storage Box.
+ha_filter=() ha_skipped=0
+for f in /srv/ha-backups/*; do
+  [ -e "$f" ] || continue
+  name=${f##*/}
+  if [ -f "$f" ] && [[ $name == *.tar ]] && ha_encrypted "$f"; then
+    # Escape rsync's wildcard characters, so that the rule matches only this name
+    name=${name//\\/\\\\}; name=${name//\*/\\*}; name=${name//\?/\\?}; name=${name//\[/\\[}
+    ha_filter+=(--include="/$name")
+  else
+    echo "Not mirroring $f: it is not an encrypted HA backup" >&2
+    ha_skipped=$((ha_skipped + 1))
+  fi
+done
+# A share without an encrypted backup means a rebuilt Wyse or a broken HA upload;
+# it must never empty the Storage Box's HA backups.
+[ "${#ha_filter[@]}" -gt 0 ] ||
+  { echo "/srv/ha-backups holds no encrypted HA backup; not mirroring it" >&2; exit 1; }
+copy_vanished_ok --delete --delete-excluded "${ha_filter[@]}" --exclude='*' /srv/ha-backups/ "${dest}ha-backups/"
 
-[ -z "$stale" ]
+[ "$ha_skipped" = 0 ] || echo "$ha_skipped file(s) in /srv/ha-backups were not mirrored; delete unencrypted backups in HA" >&2
+[ -z "$stale" ] && [ "$ha_skipped" = 0 ]
